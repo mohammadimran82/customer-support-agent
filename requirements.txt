@@ -1,0 +1,14 @@
+
+fastapi
+uvicorn[standard]
+langchain
+langgraph
+langchain-ollama
+langchain-community
+chromadb
+sentence-transformers
+sqlalchemy
+psycopg[binary]
+pydantic
+python-dotenv
+streamlit

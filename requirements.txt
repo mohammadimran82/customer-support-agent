@@ -5,6 +5,7 @@ langchain
 langgraph
 langchain-ollama
 langchain-community
+langchain-core
 chromadb
 sentence-transformers
 sqlalchemy
@@ -12,3 +13,4 @@ psycopg[binary]
 pydantic
 python-dotenv
 streamlit
+

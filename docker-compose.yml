@@ -1,5 +1,6 @@
 
 services:
+
   api:
     build: .
     container_name: customer-support-api
@@ -16,6 +17,16 @@ services:
         condition: service_healthy
       ollama:
         condition: service_started
+
+  frontend:
+    build: ./frontend
+    container_name: customer-support-frontend
+    ports:
+      - "8501:8501"
+    environment:
+      - API_BASE_URL=http://api:8000
+    depends_on:
+      - api
 
   ollama:
     image: ollama/ollama:latest

@@ -17,10 +17,8 @@ psycopg[binary]
 pydantic
 python-dotenv
 streamlit
-
-
-
-
+requests
+pandas
 
 
 

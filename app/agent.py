@@ -1,5 +1,6 @@
 
 import os
+import re
 
 from langchain_ollama import ChatOllama
 from langchain_core.tools import tool
@@ -34,9 +35,8 @@ llm = ChatOllama(
 @tool
 def search_company_policies(question: str) -> str:
     """
-    Search company policies for information about
-    shipping, delivery, returns, refunds, damaged
-    products, cancellations and customer support.
+    Search DemoMart company policies about shipping,
+    returns, refunds, damaged products and cancellations.
     """
 
     retriever = get_policy_retriever()
@@ -44,27 +44,26 @@ def search_company_policies(question: str) -> str:
     documents = retriever.invoke(question)
 
     if not documents:
-        return "No relevant company policy information found."
+        return "No relevant company policy information was found."
 
     results = []
 
     for document in documents:
 
-        source = document.metadata.get(
-            "source",
-            "Unknown"
+        source = os.path.basename(
+            document.metadata.get("source", "Unknown")
         )
 
         results.append(
             f"Source: {source}\n"
-            f"Policy: {document.page_content}"
+            f"Policy Information:\n{document.page_content}"
         )
 
     return "\n\n".join(results)
 
 
 # ==========================================
-# 3. REGISTER ALL TOOLS
+# 3. COMBINE ALL AGENT TOOLS
 # ==========================================
 
 ALL_TOOLS = SUPPORT_TOOLS + [
@@ -73,69 +72,45 @@ ALL_TOOLS = SUPPORT_TOOLS + [
 
 
 # ==========================================
-# 4. AGENT INSTRUCTIONS
+# 4. AGENT SYSTEM PROMPT
 # ==========================================
 
 SYSTEM_PROMPT = """
-You are DemoMart's intelligent customer support agent.
+You are DemoMart's intelligent customer support assistant.
 
-Your responsibility is to help customers with
-e-commerce-related questions.
+Your job is to help customers with:
 
-AVAILABLE TOOLS:
+1. Order tracking
+2. Shipping and delivery
+3. Returns and refunds
+4. Damaged and defective products
+5. Order cancellation
+6. Support ticket creation
+7. Human support escalation
 
-1. track_order:
-   Retrieve order details using an order ID.
+IMPORTANT INSTRUCTIONS:
 
-2. create_support_ticket:
-   Create a support ticket using customer ID,
-   issue description and optional order ID.
+- Always be polite, professional and helpful.
+- Give clear and simple answers.
+- Use the search_company_policies tool for company policy questions.
+- Use the track_order tool when a customer provides an order ID.
+- Never invent order details, tracking numbers or customer information.
+- If the customer does not provide an order ID, ask for it.
+- Create support tickets only when the customer requests or requires one.
+- Never create a ticket without a valid customer ID.
+- Escalate tickets only when requested or required.
+- Never claim that an action was successful unless the tool confirms it.
+- If you cannot answer a question, explain that clearly.
+- Do not invent company policies.
+- If a policy is not available, tell the customer that you cannot confirm it.
 
-3. escalate_to_human:
-   Escalate an existing support ticket to a
-   human support representative.
-
-4. search_company_policies:
-   Retrieve information from official company policies.
-
-IMPORTANT RULES:
-
-1. Always communicate politely and professionally.
-
-2. Use the policy search tool for questions about
-   shipping, delivery, refunds, returns and cancellations.
-
-3. Use order tracking when the customer provides
-   an order ID and asks about their order.
-
-4. Never invent customer IDs, order IDs, tracking
-   numbers, refund dates or delivery information.
-
-5. If an order ID is missing, ask the customer for it.
-
-6. Create a ticket only when the customer requests
-   support or the issue requires a support ticket.
-
-7. Never create a ticket without the required customer ID.
-   Ask for missing information first.
-
-8. Escalate only when the customer requests human support
-   or the issue requires escalation.
-
-9. Never claim a tool action succeeded unless the tool
-   actually confirms success.
-
-10. If company policies do not contain an answer,
-    clearly tell the customer.
-
-11. Never invent company policies.
-
-12. Keep answers clear, concise and helpful.
+You are representing DemoMart.
+Make every customer interaction friendly and professional.
 """
 
 
 # ==========================================
-# 5. CONVERSATION MEMORY
+# 5. AGENT MEMORY
 # ==========================================
 
 memory = MemorySaver()
@@ -157,12 +132,11 @@ def create_support_agent():
     return agent
 
 
-# Create the agent once.
 support_agent = create_support_agent()
 
 
 # ==========================================
-# 7. CHAT FUNCTION
+# 7. CUSTOMER CHAT FUNCTION
 # ==========================================
 
 def chat_with_agent(
@@ -170,6 +144,39 @@ def chat_with_agent(
     thread_id: str = "customer-001"
 ):
 
+    # Normalize greeting text
+    clean_message = re.sub(
+        r"[^\w\s]",
+        "",
+        message.lower()
+    ).strip()
+
+    greetings = [
+        "hi",
+        "hello",
+        "hey",
+        "hi there",
+        "hello there",
+        "hey there",
+        "good morning",
+        "good afternoon",
+        "good evening"
+    ]
+
+    # Handle greetings directly
+    if clean_message in greetings:
+
+        return (
+            "Hello! 👋 Welcome to DemoMart Customer Support.\n\n"
+            "Yes, I'm here to help you! How can I assist you today?\n\n"
+            "You can ask me about:\n"
+            "- Order tracking\n"
+            "- Returns and refunds\n"
+            "- Damaged products\n"
+            "- Order cancellation"
+        )
+
+    # Send normal questions to LangGraph
     result = support_agent.invoke(
         {
             "messages": [

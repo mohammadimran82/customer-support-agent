@@ -7,18 +7,20 @@ from sqlalchemy.orm import Session
 from app.database import get_db
 from app.models import Customer, Order, SupportTicket
 from app.agent import chat_with_agent
+from app.pricing import calculate_order_price
 
 
 app = FastAPI(
     title="DemoMart Customer Support API",
-    description="FastAPI backend for the LangGraph customer support agent",
-    version="1.0.0"
+    description="Enhanced e-commerce API with AI support, delivery tracking and coupons",
+    version="2.0.0"
 )
 
 
-# Allow frontend connections.
-# Streamlit makes server-side API requests, but CORS
-# is useful if another browser-based frontend is added.
+# ------------------------------------
+# CORS configuration
+# ------------------------------------
+
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"],
@@ -29,12 +31,69 @@ app.add_middleware(
 
 
 # ------------------------------------
-# Request schema
+# Request schemas
 # ------------------------------------
 
 class ChatRequest(BaseModel):
     message: str = Field(min_length=1, max_length=4000)
     session_id: str = Field(min_length=1, max_length=100)
+
+
+class CouponRequest(BaseModel):
+    coupon_code: str = Field(min_length=1, max_length=50)
+
+
+# ------------------------------------
+# Helper: Format order information
+# ------------------------------------
+
+def format_order(order):
+
+    return {
+        "order_id": order.order_id,
+        "customer_id": order.customer_id,
+        "customer_name": (
+            order.customer.name if order.customer else None
+        ),
+
+        # Product information
+        "product_name": order.product_name,
+        "price": order.price,
+        "status": order.status,
+        "tracking_number": order.tracking_number,
+
+        # Booking location
+        "booking_city": order.booking_city,
+        "booking_latitude": order.booking_latitude,
+        "booking_longitude": order.booking_longitude,
+
+        # Warehouse information
+        "warehouse_name": order.warehouse_name,
+        "warehouse_city": order.warehouse_city,
+        "warehouse_latitude": order.warehouse_latitude,
+        "warehouse_longitude": order.warehouse_longitude,
+
+        # Destination information
+        "destination_address": order.destination_address,
+        "destination_city": order.destination_city,
+        "destination_latitude": order.destination_latitude,
+        "destination_longitude": order.destination_longitude,
+
+        # Delivery information
+        "delivery_partner": order.delivery_partner,
+        "estimated_delivery_date": order.estimated_delivery_date,
+
+        # Pricing information
+        "delivery_charge": order.delivery_charge or 0.0,
+        "coupon_code": order.coupon_code,
+        "discount_percentage": order.discount_percentage or 0.0,
+        "discount_amount": order.discount_amount or 0.0,
+        "final_amount": (
+            order.final_amount
+            if order.final_amount is not None
+            else order.price + (order.delivery_charge or 0.0)
+        )
+    }
 
 
 # ------------------------------------
@@ -43,15 +102,20 @@ class ChatRequest(BaseModel):
 
 @app.get("/")
 def home():
+
     return {
         "message": "DemoMart Customer Support API is running!",
-        "status": "success"
+        "status": "success",
+        "version": "2.0.0"
     }
 
 
 @app.get("/health")
 def health():
-    return {"status": "healthy"}
+
+    return {
+        "status": "healthy"
+    }
 
 
 # ------------------------------------
@@ -62,6 +126,7 @@ def health():
 def chat(request: ChatRequest):
 
     try:
+
         response = chat_with_agent(
             message=request.message,
             thread_id=request.session_id
@@ -75,6 +140,7 @@ def chat(request: ChatRequest):
         }
 
     except Exception as error:
+
         raise HTTPException(
             status_code=500,
             detail=f"Agent failed to process the message: {str(error)}"
@@ -115,19 +181,100 @@ def get_orders(db: Session = Depends(get_db)):
     ).all()
 
     return [
-        {
-            "order_id": order.order_id,
-            "customer_id": order.customer_id,
-            "customer_name": (
-                order.customer.name if order.customer else None
-            ),
-            "product_name": order.product_name,
-            "price": order.price,
-            "status": order.status,
-            "tracking_number": order.tracking_number
-        }
+        format_order(order)
         for order in orders
     ]
+
+
+# ------------------------------------
+# Individual order details endpoint
+# ------------------------------------
+
+@app.get("/api/orders/{order_id}")
+def get_order_details(
+    order_id: int,
+    db: Session = Depends(get_db)
+):
+
+    order = db.query(Order).filter(
+        Order.order_id == order_id
+    ).first()
+
+    if not order:
+
+        raise HTTPException(
+            status_code=404,
+            detail="Order not found"
+        )
+
+    return format_order(order)
+
+
+# ------------------------------------
+# Apply coupon endpoint
+# ------------------------------------
+
+@app.post("/api/orders/{order_id}/apply-coupon")
+def apply_coupon(
+    order_id: int,
+    request: CouponRequest,
+    db: Session = Depends(get_db)
+):
+
+    order = db.query(Order).filter(
+        Order.order_id == order_id
+    ).first()
+
+    if not order:
+
+        raise HTTPException(
+            status_code=404,
+            detail="Order not found"
+        )
+
+    try:
+
+        # Calculate from the original product price.
+        # Reapplying a coupon will not compound discounts.
+
+        pricing = calculate_order_price(
+            product_price=order.price,
+            delivery_charge=order.delivery_charge or 0.0,
+            coupon_code=request.coupon_code
+        )
+
+        # Save coupon information in PostgreSQL.
+
+        order.coupon_code = pricing["coupon_code"]
+        order.discount_percentage = pricing["discount_percentage"]
+        order.discount_amount = pricing["discount_amount"]
+        order.final_amount = pricing["final_amount"]
+
+        db.commit()
+        db.refresh(order)
+
+        return {
+            "message": "Coupon applied successfully!",
+            "status": "success",
+            "order": format_order(order),
+            "price_breakdown": pricing
+        }
+
+    except ValueError as error:
+
+        raise HTTPException(
+            status_code=400,
+            detail=str(error)
+        )
+
+    except Exception:
+
+        db.rollback()
+
+        raise HTTPException(
+            status_code=500,
+            detail="Unable to apply coupon. Please try again."
+        )
 
 
 # ------------------------------------

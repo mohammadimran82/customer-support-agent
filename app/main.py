@@ -1,4 +1,6 @@
 
+import logging
+
 from fastapi import FastAPI, Depends, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
@@ -10,6 +12,42 @@ from app.agent import chat_with_agent
 from app.pricing import calculate_order_price
 
 
+import os
+
+cors_origins = os.getenv(
+    "CORS_ORIGINS",
+    "http://localhost:8501,http://127.0.0.1:8501"
+)
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=[
+        origin.strip()
+        for origin in cors_origins.split(",")
+        if origin.strip()
+    ],
+    allow_credentials=False,
+    allow_methods=["GET", "POST"],
+    allow_headers=["Content-Type", "Authorization"],
+)
+
+
+# ==========================================
+# 1. LOGGING CONFIGURATION
+# ==========================================
+
+logging.basicConfig(
+    level=logging.INFO,
+    format="%(asctime)s | %(levelname)s | %(name)s | %(message)s"
+)
+
+logger = logging.getLogger(__name__)
+
+
+# ==========================================
+# 2. FASTAPI APPLICATION
+# ==========================================
+
 app = FastAPI(
     title="DemoMart Customer Support API",
     description="Enhanced e-commerce API with AI support, delivery tracking and coupons",
@@ -17,9 +55,9 @@ app = FastAPI(
 )
 
 
-# ------------------------------------
-# CORS configuration
-# ------------------------------------
+# ==========================================
+# 3. CORS CONFIGURATION
+# ==========================================
 
 app.add_middleware(
     CORSMiddleware,
@@ -30,9 +68,9 @@ app.add_middleware(
 )
 
 
-# ------------------------------------
-# Request schemas
-# ------------------------------------
+# ==========================================
+# 4. REQUEST SCHEMAS
+# ==========================================
 
 class ChatRequest(BaseModel):
     message: str = Field(min_length=1, max_length=4000)
@@ -43,15 +81,16 @@ class CouponRequest(BaseModel):
     coupon_code: str = Field(min_length=1, max_length=50)
 
 
-# ------------------------------------
-# Helper: Format order information
-# ------------------------------------
+# ==========================================
+# 5. HELPER: FORMAT ORDER INFORMATION
+# ==========================================
 
 def format_order(order):
 
     return {
         "order_id": order.order_id,
         "customer_id": order.customer_id,
+
         "customer_name": (
             order.customer.name if order.customer else None
         ),
@@ -88,6 +127,7 @@ def format_order(order):
         "coupon_code": order.coupon_code,
         "discount_percentage": order.discount_percentage or 0.0,
         "discount_amount": order.discount_amount or 0.0,
+
         "final_amount": (
             order.final_amount
             if order.final_amount is not None
@@ -96,9 +136,9 @@ def format_order(order):
     }
 
 
-# ------------------------------------
-# Home and health endpoints
-# ------------------------------------
+# ==========================================
+# 6. HOME AND HEALTH ENDPOINTS
+# ==========================================
 
 @app.get("/")
 def home():
@@ -118,9 +158,9 @@ def health():
     }
 
 
-# ------------------------------------
-# Chat endpoint
-# ------------------------------------
+# ==========================================
+# 7. CHAT ENDPOINT
+# ==========================================
 
 @app.post("/api/chat")
 def chat(request: ChatRequest):
@@ -139,17 +179,22 @@ def chat(request: ChatRequest):
             "status": "success"
         }
 
-    except Exception as error:
+    except Exception:
+
+        logger.exception(
+            "Chat request failed for session_id=%s",
+            request.session_id
+        )
 
         raise HTTPException(
             status_code=500,
-            detail=f"Agent failed to process the message: {str(error)}"
+            detail="Sorry, something went wrong. Please try again later."
         )
 
 
-# ------------------------------------
-# Customers endpoint
-# ------------------------------------
+# ==========================================
+# 8. CUSTOMERS ENDPOINT
+# ==========================================
 
 @app.get("/api/customers")
 def get_customers(db: Session = Depends(get_db)):
@@ -169,9 +214,9 @@ def get_customers(db: Session = Depends(get_db)):
     ]
 
 
-# ------------------------------------
-# Orders endpoint
-# ------------------------------------
+# ==========================================
+# 9. ORDERS ENDPOINT
+# ==========================================
 
 @app.get("/api/orders")
 def get_orders(db: Session = Depends(get_db)):
@@ -186,9 +231,9 @@ def get_orders(db: Session = Depends(get_db)):
     ]
 
 
-# ------------------------------------
-# Individual order details endpoint
-# ------------------------------------
+# ==========================================
+# 10. INDIVIDUAL ORDER DETAILS ENDPOINT
+# ==========================================
 
 @app.get("/api/orders/{order_id}")
 def get_order_details(
@@ -210,9 +255,9 @@ def get_order_details(
     return format_order(order)
 
 
-# ------------------------------------
-# Apply coupon endpoint
-# ------------------------------------
+# ==========================================
+# 11. APPLY COUPON ENDPOINT
+# ==========================================
 
 @app.post("/api/orders/{order_id}/apply-coupon")
 def apply_coupon(
@@ -271,15 +316,20 @@ def apply_coupon(
 
         db.rollback()
 
+        logger.exception(
+            "Coupon application failed for order_id=%s",
+            order_id
+        )
+
         raise HTTPException(
             status_code=500,
             detail="Unable to apply coupon. Please try again."
         )
 
 
-# ------------------------------------
-# Support tickets endpoint
-# ------------------------------------
+# ==========================================
+# 12. SUPPORT TICKETS ENDPOINT
+# ==========================================
 
 @app.get("/api/tickets")
 def get_tickets(db: Session = Depends(get_db)):
@@ -292,9 +342,11 @@ def get_tickets(db: Session = Depends(get_db)):
         {
             "ticket_id": ticket.ticket_id,
             "customer_id": ticket.customer_id,
+
             "customer_name": (
                 ticket.customer.name if ticket.customer else None
             ),
+
             "order_id": ticket.order_id,
             "issue": ticket.issue,
             "status": ticket.status

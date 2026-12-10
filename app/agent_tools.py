@@ -1,8 +1,13 @@
 
+import logging
+
 from langchain_core.tools import tool
 
 from app.database import SessionLocal
 from app.models import Customer, Order, SupportTicket
+
+
+logger = logging.getLogger(__name__)
 
 
 # ==========================================
@@ -45,8 +50,13 @@ def track_order(order_id: int) -> str:
             f"{order.tracking_number or 'Not available yet'}"
         )
 
-    except Exception as e:
-        return f"Error while tracking order: {str(e)}"
+    except Exception:
+        logger.exception(
+            "Order tracking failed for order_id=%s",
+            order_id
+        )
+        db.rollback()
+        return "Unable to retrieve order details right now. Please try again later."
 
     finally:
         db.close()
@@ -80,7 +90,7 @@ def create_support_ticket(
         if not customer:
             return f"Customer {customer_id} does not exist."
 
-        if not issue.strip():
+        if not issue or not issue.strip():
             return "Issue description cannot be empty."
 
         if order_id is not None:
@@ -118,9 +128,13 @@ def create_support_ticket(
             f"Status: {ticket.status}"
         )
 
-    except Exception as e:
+    except Exception:
+        logger.exception(
+            "Ticket creation failed for customer_id=%s",
+            customer_id
+        )
         db.rollback()
-        return f"Error creating support ticket: {str(e)}"
+        return "Unable to create your support ticket right now. Please try again later."
 
     finally:
         db.close()
@@ -141,6 +155,9 @@ def escalate_to_human(ticket_id: int, reason: str) -> str:
     db = SessionLocal()
 
     try:
+        if not reason or not reason.strip():
+            return "Please provide an escalation reason."
+
         ticket = (
             db.query(SupportTicket)
             .filter(SupportTicket.ticket_id == ticket_id)
@@ -152,9 +169,6 @@ def escalate_to_human(ticket_id: int, reason: str) -> str:
 
         if ticket.status == "Escalated":
             return f"Ticket {ticket_id} is already escalated."
-
-        if not reason.strip():
-            return "Please provide an escalation reason."
 
         ticket.status = "Escalated"
         ticket.issue += f"\nEscalation reason: {reason}"
@@ -168,9 +182,13 @@ def escalate_to_human(ticket_id: int, reason: str) -> str:
             f"Reason: {reason}"
         )
 
-    except Exception as e:
+    except Exception:
+        logger.exception(
+            "Ticket escalation failed for ticket_id=%s",
+            ticket_id
+        )
         db.rollback()
-        return f"Error escalating ticket: {str(e)}"
+        return "Unable to escalate your ticket right now. Please try again later."
 
     finally:
         db.close()

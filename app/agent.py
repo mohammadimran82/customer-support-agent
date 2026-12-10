@@ -1,6 +1,7 @@
 
 import os
 import re
+import logging
 
 from langchain_ollama import ChatOllama
 from langchain_core.tools import tool
@@ -12,7 +13,14 @@ from app.retriever import get_policy_retriever
 
 
 # ==========================================
-# 1. OLLAMA MODEL CONFIGURATION
+# 1. LOGGING CONFIGURATION
+# ==========================================
+
+logger = logging.getLogger(__name__)
+
+
+# ==========================================
+# 2. OLLAMA MODEL CONFIGURATION
 # ==========================================
 
 llm = ChatOllama(
@@ -29,7 +37,7 @@ llm = ChatOllama(
 
 
 # ==========================================
-# 2. COMPANY POLICY SEARCH TOOL
+# 3. COMPANY POLICY SEARCH TOOL
 # ==========================================
 
 @tool
@@ -39,31 +47,42 @@ def search_company_policies(question: str) -> str:
     returns, refunds, damaged products and cancellations.
     """
 
-    retriever = get_policy_retriever()
+    try:
+        retriever = get_policy_retriever()
 
-    documents = retriever.invoke(question)
+        documents = retriever.invoke(question)
 
-    if not documents:
-        return "No relevant company policy information was found."
+        if not documents:
+            return "No relevant company policy information was found."
 
-    results = []
+        results = []
 
-    for document in documents:
+        for document in documents:
 
-        source = os.path.basename(
-            document.metadata.get("source", "Unknown")
+            source = os.path.basename(
+                document.metadata.get("source", "Unknown")
+            )
+
+            results.append(
+                f"Source: {source}\n"
+                f"Policy Information:\n{document.page_content}"
+            )
+
+        return "\n\n".join(results)
+
+    except Exception:
+        logger.exception(
+            "Company policy search failed"
         )
 
-        results.append(
-            f"Source: {source}\n"
-            f"Policy Information:\n{document.page_content}"
+        return (
+            "I am unable to search company policies right now. "
+            "Please try again later."
         )
-
-    return "\n\n".join(results)
 
 
 # ==========================================
-# 3. COMBINE ALL AGENT TOOLS
+# 4. COMBINE ALL AGENT TOOLS
 # ==========================================
 
 ALL_TOOLS = SUPPORT_TOOLS + [
@@ -72,7 +91,7 @@ ALL_TOOLS = SUPPORT_TOOLS + [
 
 
 # ==========================================
-# 4. AGENT SYSTEM PROMPT
+# 5. AGENT SYSTEM PROMPT
 # ==========================================
 
 SYSTEM_PROMPT = """
@@ -110,14 +129,14 @@ Make every customer interaction friendly and professional.
 
 
 # ==========================================
-# 5. AGENT MEMORY
+# 6. AGENT MEMORY
 # ==========================================
 
 memory = MemorySaver()
 
 
 # ==========================================
-# 6. CREATE LANGGRAPH AGENT
+# 7. CREATE LANGGRAPH AGENT
 # ==========================================
 
 def create_support_agent():
@@ -136,7 +155,7 @@ support_agent = create_support_agent()
 
 
 # ==========================================
-# 7. CUSTOMER CHAT FUNCTION
+# 8. CUSTOMER CHAT FUNCTION
 # ==========================================
 
 def chat_with_agent(
@@ -145,6 +164,7 @@ def chat_with_agent(
 ):
 
     # Normalize greeting text
+
     clean_message = re.sub(
         r"[^\w\s]",
         "",
@@ -164,6 +184,7 @@ def chat_with_agent(
     ]
 
     # Handle greetings directly
+
     if clean_message in greetings:
 
         return (
@@ -177,27 +198,46 @@ def chat_with_agent(
         )
 
     # Send normal questions to LangGraph
-    result = support_agent.invoke(
-        {
-            "messages": [
-                {
-                    "role": "user",
-                    "content": message
-                }
-            ]
-        },
-        config={
-            "configurable": {
-                "thread_id": thread_id
-            }
-        }
-    )
 
-    return result["messages"][-1].content
+    try:
+
+        result = support_agent.invoke(
+            {
+                "messages": [
+                    {
+                        "role": "user",
+                        "content": message
+                    }
+                ]
+            },
+            config={
+                "configurable": {
+                    "thread_id": thread_id
+                }
+            }
+        )
+
+        messages = result.get("messages", [])
+
+        if not messages:
+            raise RuntimeError(
+                "LangGraph returned an empty response."
+            )
+
+        return messages[-1].content
+
+    except Exception:
+
+        logger.exception(
+            "LangGraph execution failed for thread_id=%s",
+            thread_id
+        )
+
+        raise
 
 
 # ==========================================
-# 8. TERMINAL CHAT INTERFACE
+# 9. TERMINAL CHAT INTERFACE
 # ==========================================
 
 if __name__ == "__main__":
@@ -232,7 +272,13 @@ if __name__ == "__main__":
             print("\nAI Support Agent:")
             print(response)
 
-        except Exception as error:
+        except Exception:
 
-            print("\nAgent error:")
-            print(error)
+            logger.exception(
+                "Terminal chat request failed"
+            )
+
+            print(
+                "\nAI Support Agent: "
+                "Sorry, something went wrong. Please try again later."
+            )
